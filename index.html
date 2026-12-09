@@ -1,0 +1,963 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://www.slcc.edu https://slcc.edu; base-uri 'none'; form-action 'none'">
+<title>Canvas Calendar Rollover</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23476277'/%3E%3Cpath d='M8 11h16v13H8zM8 15h16M12 8v5m8-5v5' fill='none' stroke='%23fff9ec' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='17' cy='19.5' r='2' fill='%23c8a1ae'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light;
+  font: 15px/1.5 system-ui, sans-serif;
+  color: #24323c;
+  background: #f5efe6;
+  --gap: 16px;
+  --ivory: #fffdf9;
+  --sand: #ddd1bc;
+  --olive: #656a3f;
+  --olive-dark: #303319;
+  --accent-width: 4px;
+  --slate: #476277;
+  --slate-tint: #e9eff3;
+  --plum: #694452;
+  --mauve: #b98e98;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+main { max-width: 1440px; padding: 32px clamp(16px, 3vw, 42px) 48px; margin: auto }
+header { position: relative; padding: 4px 108px 23px; text-align: center }
+h1 { margin: 0; font-size: clamp(30px, 4.4vw, 62px); line-height: 1.04; letter-spacing: -.06em; color: var(--slate); font-weight: 850 }
+header p { margin: 10px auto 0; max-width: 650px; font-size: 14px; font-weight: 700; color: var(--olive-dark) }
+h2 { font-size: 24px; line-height: 1.16; letter-spacing: -.04em; color: var(--slate); margin: 0 0 9px }
+h3 { font-size: 17px; color: var(--slate); margin: 0 0 8px }
+p { margin: 6px 0 12px }
+.workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--gap); align-items: start }
+form { display: grid; gap: var(--gap); min-width: 0 }
+.panel { background: var(--ivory); border: 1px solid var(--sand); border-radius: 16px; padding: clamp(14px, 2vw, 23px); min-width: 0 }
+label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 5px }
+textarea, select, button, input { font: inherit }
+textarea, select, input[type="date"], input[type="file"] { border: 1px solid #a8a59a; border-radius: 7px; padding: 8px; color: inherit; background: #fff }
+textarea { width: 100%; min-height: 130px; resize: vertical; font: 13px/1.55 ui-monospace, monospace }
+#source { min-height: 152px }
+button { background: var(--olive); border: 1px solid transparent; border-radius: 8px; padding: 9px 13px; color: white; font-weight: 700; cursor: pointer }
+button:disabled { opacity: .48; cursor: default }
+.secondary { color: var(--slate); background: transparent; border-color: var(--slate) }
+#reset { position: absolute; top: 4px; right: 0; background: var(--plum) }
+#generate { width: 100%; margin-top: 12px }
+#generate, #copy, .summary, #source-status:not(:empty) {
+  border-inline-start: var(--accent-width) solid var(--olive-dark);
+}
+#refresh-calendar {
+  background: var(--slate-tint);
+  border-inline-start-width: var(--accent-width);
+}
+#refresh-calendar:not(:disabled):hover { background: #dce5ea }
+:focus-visible { outline: 3px solid var(--slate); outline-offset: 3px }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px }
+.fields select { width: 100%; min-width: 0 }
+.calendar { border-top: 1px solid var(--sand); margin-top: 16px; padding-top: 12px }
+.calendar-actions, .review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px }
+.summary, #source-status:not(:empty) { background: #e8ebdd; border-radius: 7px; padding: 8px 10px; font-size: 13px }
+.muted, .calendar p, #copy-status, #override-status { font-size: 13px }
+#status, #calendar-status { margin-bottom: 0; font-size: 13px }
+.calendar-fallback { margin: 10px 0 3px }
+#calendar-options { margin-top: 0 }
+#status[data-error] { color: #851f27; background: #fff0f0; padding: 9px; border-radius: 7px }
+#manual-term { margin-top: 10px }
+#manual-term .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 8px }
+#manual-term input { width: 100%; min-width: 0 }
+#manual-breaks { min-height: 56px }
+details { margin-top: 10px }
+summary, a { color: var(--slate); cursor: pointer; font-weight: 650 }
+.review-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 4px 12px; margin-bottom: 10px }
+.review-actions { justify-content: end; align-items: start }
+.copy-control { display: grid; justify-items: center; gap: 5px }
+#copy-status:empty, #review-term:empty, #override-status:empty { display: none }
+#copy-status { max-width: 180px; text-align: center }
+#review-term { display: inline-block; margin: 0; color: var(--plum); font-weight: 750 }
+.review-guide, #raw-html {
+  background: var(--slate-tint);
+  border: 1px solid #cbd8e1;
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin: 12px 0;
+}
+.review-guide, #raw-html { border-inline-start: var(--accent-width) solid var(--slate) }
+.review-guide { font-size: 15px }
+.review-guide p { margin: 0 }
+.review-guide strong, #raw-html label { color: var(--slate) }
+#override-status { margin-top: 5px; font-weight: 650; color: var(--slate) }
+#toggle-html { color: var(--plum); border-color: var(--plum); border-inline-start-width: var(--accent-width) }
+#toggle-html[aria-expanded="true"] { background: var(--slate-tint) }
+#output { display: block; height: 180px; margin: 0 }
+.scroll { overflow: auto; border: 1px solid #e7ded0; border-radius: 9px }
+table { width: 100%; border-collapse: collapse; font-size: 13px }
+td, th { padding: 10px 8px; text-align: left; vertical-align: middle }
+th { background: #dce5ea; color: #283d4d }
+thead th:first-child { box-shadow: inset var(--accent-width) 0 var(--slate); padding-inline-start: 12px }
+tbody tr:nth-child(even) { background: #f5f1eb }
+td:first-child { font-weight: 650 }
+td input { width: 132px; max-width: 100%; padding: 5px }
+.date-editor { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; margin: 2px 0 }
+.edited { padding: 2px 6px; border-radius: 4px; color: #432b34; background: #ead6dc; border: 1px solid var(--mauve); font-size: 11px; font-weight: 700 }
+#notes { font-size: 13px; padding-left: 18px }
+[hidden] { display: none !important }
+.separate-dates { padding: 2px 7px; font-size: 11px; margin-top: 4px }
+.summer-week { display: block; margin: 3px 0; padding: 4px; max-width: 100% }
+@media(max-width: 870px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) }
+  header { padding-inline: 0; padding-top: 46px }
+}
+@media(max-width: 420px) { .fields { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+</style>
+<main>
+<header>
+<h1>Canvas Calendar Rollover</h1>
+<p>Make a new semester calendar from your existing Canvas homepage. If your homepage lists weekly modules, assignments, or due dates, paste its HTML below.</p>
+<button id="reset" type="button">Clear data</button>
+</header>
+<div class="workspace">
+<form id="rollover">
+<section class="panel">
+<h2>Add your Canvas homepage</h2>
+<label for="source">In Canvas, open your course homepage and click Edit. Switch to the HTML Editor, copy all the code, and paste it below.</label>
+<textarea id="source" required spellcheck="false" placeholder="Paste the full homepage HTML here"></textarea>
+<p id="source-status" role="status"></p>
+</section>
+<section class="panel">
+<h2>Choose the new term</h2>
+<div class="fields">
+<div><label for="season">Semester</label><select id="season"><option>Spring</option><option>Summer</option><option>Fall</option></select></div>
+<div><label for="year">Year</label><select id="year"><option>2026</option><option selected>2027</option><option>2028</option><option>2029</option><option>2030</option><option>2031</option><option>2032</option><option>2033</option><option>2034</option><option>2035</option><option>2036</option><option>2037</option></select></div>
+<div><label for="weekday">Weekly deadlines</label><select id="weekday"><option value="6">Saturday</option><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option></select></div>
+</div>
+<div class="calendar">
+<h3>SLCC Academic Calendar</h3>
+<p id="term-summary" class="summary"></p>
+<div class="calendar-actions">
+<button id="refresh-calendar" class="secondary" type="button">Refresh academic calendar</button>
+<a id="calendar-link" href="https://www.slcc.edu/academiccalendar/index.aspx" target="_blank" rel="noopener noreferrer">View SLCC calendar</a>
+</div>
+<p id="calendar-status" role="status"></p>
+<p class="muted calendar-fallback">If refresh doesn’t update the dates, import the SLCC calendar or enter the dates manually.</p>
+<details id="calendar-options">
+<summary>Import calendar or enter dates</summary>
+<p class="muted">To import, save the SLCC calendar page as an HTML file and choose it below.</p>
+<label for="calendar-file">Import SLCC calendar HTML</label>
+<input id="calendar-file" type="file" accept=".html,.htm,text/html">
+<div id="manual-term">
+<div class="fields">
+<div><label for="term-start">Classes begin</label><input id="term-start" type="date"></div>
+<div><label for="term-last">Last day of classes</label><input id="term-last" type="date"></div>
+<div><label for="finals-start">Finals begin</label><input id="finals-start" type="date"></div>
+<div><label for="finals-end">Finals end</label><input id="finals-end" type="date"></div>
+</div>
+<label for="manual-breaks">Breaks and holidays (optional)</label>
+<textarea id="manual-breaks" placeholder="Spring break | YYYY-MM-DD | YYYY-MM-DD"></textarea>
+<small>Use one line per event. Enter a name, start date, and optional end date separated by vertical bars.</small>
+<p><button id="save-term" class="secondary" type="button">Use these term dates</button></p>
+</div>
+</details>
+</div>
+<button id="generate" type="submit">Generate calendar</button>
+<p id="status" role="status" tabindex="-1"></p>
+</section>
+</form>
+<section class="panel" id="review-panel">
+<div class="review-top">
+<div><h2>Review and copy</h2><p class="muted" id="review-term"></p></div>
+<div class="review-actions" id="review-actions" hidden>
+<button id="toggle-html" class="secondary" type="button" aria-expanded="false" aria-controls="raw-html">View HTML</button>
+<div class="copy-control">
+<button id="copy" type="button">Copy Canvas HTML</button>
+<span id="copy-status" class="edited" role="status"></span>
+</div>
+</div>
+</div>
+<p id="review-empty">Generate a calendar to compare dates and make exceptions here.</p>
+<div id="result" hidden>
+<div class="review-guide">
+<p><strong>Review your dates.</strong> Adjust any proposed date, then copy the HTML into your Canvas homepage HTML Editor.</p>
+<p id="week-guide">Use the week menus to place multiple modules in the same week. You can still edit individual dates.</p>
+<p id="override-status" role="status"></p>
+</div>
+<div id="raw-html" hidden>
+<label for="output">Generated Canvas HTML</label>
+<textarea id="output" aria-label="Updated homepage HTML" readonly spellcheck="false"></textarea>
+</div>
+<ul id="notes" hidden></ul>
+<div class="scroll">
+<table>
+<thead><tr><th scope="col">Course item</th><th scope="col">Week</th><th scope="col">Original</th><th scope="col">Proposed</th></tr></thead>
+<tbody id="review"></tbody>
+</table>
+</div>
+</div>
+</section>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const calendars = {
+  'Fall 2026': {
+    start:'2026-08-25', lastClass:'2026-12-10', finals:['2026-12-12','2026-12-17'],
+    breaks:[['Fall break','2026-10-15','2026-10-16'],['Thanksgiving break','2026-11-25','2026-11-28']],
+    holidays:[['Labor Day','2026-09-07']]
+  },
+  'Spring 2027': {
+    start:'2027-01-11', lastClass:'2027-04-29', finals:['2027-05-01','2027-05-06'],
+    breaks:[['Spring break','2027-03-08','2027-03-13']],
+    holidays:[['Martin Luther King Jr. Day','2027-01-18'],['Presidents Day','2027-02-15']]
+  },
+  'Summer 2027': {
+    start:'2027-05-17', lastClass:'2027-08-04', finals:['2027-08-05','2027-08-07'],
+    breaks:[],
+    holidays:[['Memorial Day','2027-05-31'],['Juneteenth observance','2027-06-21'],
+      ['Independence Day observance','2027-07-05'],['Pioneer Day observance','2027-07-23']]
+  }
+};
+const dayLength = 86400000;
+const day = iso => Date.parse(iso + 'T00:00:00Z');
+const weekday = time => new Date(time).getUTCDay();
+const monday = time => time - ((weekday(time) + 6) % 7) * dayLength;
+const monthDay = time => new Date(time).toISOString().slice(5,10).replace('-', '/');
+const readable = time => new Intl.DateTimeFormat('en-US', {
+  month:'short', day:'numeric', timeZone:'UTC'
+}).format(time);
+const normalize = value => value.replace(/\s+/g, ' ').trim();
+const weekPattern = /^WEEK(?:S|\(S\))?\s*:?\s*(\d{1,2})(?:\s*(?:[-–—&/]|to|and)\s*(?:WEEKS?\s+)?(\d{1,2}))?$/i;
+const datePattern = /\b\d{1,2}\/\d{1,2}(?![\d/])/g;
+
+const weekNumberPattern = /\b\d{1,2}\b/g;
+
+function tokensIn(cell, marker, tokens, pattern) {
+  return Array.from(cell.querySelectorAll('[' + marker + ']'), node =>
+    tokens[Number(node.getAttribute(marker))]
+  ).filter(token => token.text.match(pattern));
+}
+
+function matchCount(tokens, pattern) {
+  return tokens.reduce((count, token) => count + (token.text.match(pattern) || []).length, 0);
+}
+
+function replaceTokens(tokens, pattern, values) {
+  let index = 0;
+  return tokens.map(token => ({
+    ...token, replacement: token.text.replace(pattern, () => values[index++])
+  }));
+}
+
+const combinedPattern = /^(WEEK(?:S|\(S\))?\s*:?\s*\d{1,2}(?:\s*(?:[-–—&]|to|and)\s*\d{1,2})?)\s*[-–—:]\s*((?:due\s*:?\s*)?\d{1,2}\/.*)$/i;
+
+function dateReplacements(matches, values) {
+  return matches.flatMap((match, index) => {
+    const end = match.index + match[0].length;
+    if (index > 0 && values[index] === values[index - 1]) {
+      const previous = matches[index - 1];
+      return [{ start: previous.index + previous[0].length, end, replacement: '' }];
+    }
+    return [{ start: match.index, end, replacement: values[index] }];
+  });
+}
+
+function editTokenRanges(pieces, ranges) {
+  const edits = [];
+  for (const range of ranges) {
+    let offset = 0;
+    let written = 0;
+    for (const piece of pieces) {
+      const start = Math.max(range.start, offset);
+      const stop = Math.min(range.end, offset + piece.text.length);
+      if (start < stop) {
+        const length = stop - start;
+        const replacement = range.replacement.slice(written, stop === range.end ? undefined : written + length);
+        edits.push({ start:piece.start + start - offset, text:piece.text.slice(start - offset, stop - offset), replacement });
+        written += length;
+      }
+      offset += piece.text.length;
+    }
+  }
+  return edits;
+}
+
+function combinedEdits(cell, marker, tokens, weekNumbers, dates) {
+  const pieces = tokensIn(cell, marker, tokens, /[\s\S]/);
+  const raw = pieces.map(piece => piece.text).join('');
+  const dateMatches = Array.from(raw.matchAll(datePattern));
+  const weekMatches = Array.from(raw.slice(0, dateMatches[0]?.index).matchAll(weekNumberPattern));
+  if (dateMatches.length !== dates.length || weekMatches.length !== weekNumbers.length) {
+    throw new Error('The combined week and due date text could not be mapped back to the original HTML.');
+  }
+  const weekRanges = weekMatches.map((match, index) => ({
+    start: match.index, end: match.index + match[0].length, replacement: weekNumbers[index]
+  }));
+  return editTokenRanges(pieces, [...weekRanges, ...dateReplacements(dateMatches, dates)]);
+}
+
+function editDates(tokens, dates) {
+  const text = tokens.map(token => token.text).join('');
+  const matches = Array.from(text.matchAll(datePattern));
+  return editTokenRanges(tokens, dateReplacements(matches, dates));
+}
+
+function uniqueDateText(text) {
+  const matches = Array.from(text.matchAll(datePattern));
+  return dateReplacements(matches, matches.map(match => match[0]))
+    .sort((a,b) => b.start - a.start)
+    .reduce((value, range) => value.slice(0, range.start) + range.replacement + value.slice(range.end), text);
+}
+
+function scheduleEntries(row) {
+  const cells = Array.from(row.children);
+  const scheduleLink = 'a[href*="/modules/"], a[href*="/assignments/"]';
+  if (cells.length === 2) {
+    const moduleCell = cells.find(cell => cell.querySelector(scheduleLink));
+    if (!moduleCell) return [];
+    const scheduleCell = cells.find(cell => cell !== moduleCell);
+    const links = Array.from(moduleCell.querySelectorAll(scheduleLink)).filter(link => normalize(link.textContent));
+    const entries = Array.from(scheduleCell.querySelectorAll('p, li')).filter(entry =>
+      combinedPattern.test(normalize(entry.textContent)));
+    if (!entries.length || !links.length) return [];
+    if (entries.length === 1) {
+      const module = moduleCell.querySelector('a[href*="/modules/"]');
+      const title = module && normalize(module.textContent)
+        ? module : { textContent: links.map(link => normalize(link.textContent)).join(' / ') };
+      return [[title, entries[0], entries[0], true]];
+    }
+    if (entries.length !== links.length) {
+      throw new Error('The grouped schedule needs one combined week and date entry per module.');
+    }
+    return links.map((link, index) => [link, entries[index], entries[index], true]);
+  }
+  const [moduleCell, weekCell, dateCell] = cells;
+  if (!dateCell) return [];
+  const weeks = Array.from(weekCell.querySelectorAll('p, li')).filter(entry =>
+    weekPattern.test(normalize(entry.textContent)));
+  const dates = Array.from(dateCell.querySelectorAll('p, li')).filter(entry =>
+    normalize(entry.textContent).match(datePattern));
+  const links = Array.from(moduleCell.querySelectorAll(scheduleLink)).filter(link => normalize(link.textContent));
+  if (!links.length) {
+    const title = normalize(moduleCell.textContent);
+    const week = normalize(weekCell.textContent);
+    const due = normalize(dateCell.textContent);
+    return title && weekPattern.test(week) && /^due\b/i.test(due) && due.match(datePattern)
+      ? [[moduleCell, weekCell, dateCell]] : [];
+  }
+  if (links.length === 1) return [[links[0], weekCell, dateCell]];
+  if (!weeks.length && !dates.length) return [];
+  if (weeks.length !== links.length || dates.length !== links.length) {
+    throw new Error('The group starting with ' + normalize(links[0].textContent) +
+      ' has ' + links.length + ' modules, ' + weeks.length + ' week entries and ' + dates.length +
+      ' date entries. Each module in a grouped schedule needs one entry in each column.');
+  }
+  return links.map((link, index) => [link, weeks[index], dates[index]]);
+}
+
+function readRows(source) {
+  // Mark text tokens in a detached copy, then use their original offsets for edits.
+  // This keeps all original tags, attributes, links, and entity spelling intact.
+  const tokens = [];
+  const marker = 'data-rollover-' + Math.random().toString(36).slice(2);
+  const marked = source.replace(/<!--[\s\S]*?-->|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+|</g, (text, start) => {
+    if (text.startsWith('<') || !text.trim()) return text;
+    const index = tokens.push({ text, start }) - 1;
+    return '<span ' + marker + '="' + index + '">' + text + '</span>';
+  });
+  const template = document.createElement('template');
+  template.innerHTML = marked;
+  const rows = [];
+  const entries = Array.from(template.content.querySelectorAll('.bs-row, tr')).flatMap(scheduleEntries);
+  for (const [link, weekCell, dateCell, combined] of entries) {
+    const parts = combined ? normalize(weekCell.textContent).match(combinedPattern) : null;
+    const weekText = parts ? parts[1] : normalize(weekCell.textContent);
+    const dateText = parts ? parts[2] : normalize(dateCell.textContent);
+    if (!/^weeks?\b/i.test(weekText) && !/^due\b/i.test(dateText)) continue;
+    const title = normalize(link.textContent);
+    const week = weekText.match(weekPattern);
+    const dates = dateText.match(datePattern) || [];
+    const dateRemainder = dateText.replace(/^(?:due(?:\s+dates?)?)\s*:?\s*/i, '').replace(datePattern, '')
+      .replace(/\band\b|[&,\s]/gi, '');
+    const count = dates.length;
+    const weekSpan = week ? Number(week[2] || week[1]) - Number(week[1]) + 1 : 0;
+    const validSpan = count > 0 && weekSpan >= 1;
+    const context = title + ' shows “' + weekText + '” and “' + dateText + '”. ';
+    if (!week) throw new Error(context + 'The week label could not be read.');
+    if (!count || dateRemainder) throw new Error(context + 'The due dates could not be read.');
+    const finals = /\b(?:final exam|portfolio prep|portfolio review|final self[- ]reflection)\b/i.test(title);
+    const projectWithFinalDeadline = /\bfinal project\b/i.test(title) && count === 2;
+    const multiweekFinal = finals && count === 1 && weekSpan === 2;
+    const sharedFinalsWeek = combined && finals && weekSpan === 1 && count > 1;
+    if (!validSpan && !multiweekFinal && !sharedFinalsWeek && !(projectWithFinalDeadline && weekSpan === 1)) {
+      throw new Error(context + 'The number of dates does not match the week label.');
+    }
+    if (combined) {
+      rows.push({ title, weekText, dateText, count, finals, projectWithFinalDeadline, multiweekFinal, sharedFinalsWeek, weekLabelCount: week[2] ? 2 : 1,
+        lateProject: /\bfinal project\b/i.test(title) && count === 1,
+        editCombined: (weeks, due) => combinedEdits(weekCell, marker, tokens, weeks, due) });
+      continue;
+    }
+    const weekTokens = tokensIn(weekCell, marker, tokens, weekNumberPattern);
+    const dateTokens = tokensIn(dateCell, marker, tokens, /[\s\S]/);
+    if (matchCount(weekTokens, weekNumberPattern) !== (week[2] ? 2 : 1) ||
+        matchCount(dateTokens, datePattern) !== count) {
+      throw new Error(context + 'The week numbers or dates are split across unsupported markup.');
+    }
+    rows.push({ title, weekText, dateText, count, weekTokens, dateTokens, weekLabelCount: week[2] ? 2 : 1, finals, projectWithFinalDeadline, multiweekFinal });
+  }
+  if (!rows.length) throw new Error('No schedule rows found. Paste the Canvas home-page HTML with its week and due-date entries.');
+  return rows;
+}
+
+function teachingSlots(term, dueWeekday) {
+  const start = day(term.start);
+  const lastClass = day(term.lastClass);
+  const end = day(term.finals[1]);
+  const firstMonday = monday(start);
+  const slots = [];
+  for (let weekStart = firstMonday; weekStart <= lastClass; weekStart += 7 * dayLength) {
+    const candidate = weekStart + ((dueWeekday + 6) % 7) * dayLength;
+    const fullBreak = term.breaks.some(([, from, to]) =>
+      day(from) <= weekStart && day(to) >= weekStart + 5 * dayLength
+    );
+    if (fullBreak) continue;
+    slots.push({
+      week: (weekStart - firstMonday) / (7 * dayLength) + 1,
+      date: Math.max(start, Math.min(candidate, end))
+    });
+  }
+  return slots;
+}
+
+function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides = null, compress = Boolean(weekOverrides)) {
+  const rows = readRows(source);
+  const slots = teachingSlots(term, dueWeekday);
+  const end = day(term.finals[1]);
+  const finalSlot = { week:(monday(end) - monday(day(term.start))) / (7 * dayLength) + 1, date:end };
+  const weekChoices = slots.some(slot => slot.week === finalSlot.week)
+    ? slots : [...slots, finalSlot];
+  const regularCount = row => row.finals ? 0 : row.count - Number(row.projectWithFinalDeadline);
+  const regularRows = rows.filter(row => regularCount(row));
+  const lastRegular = regularRows.at(-1);
+  const regularWeeks = rows.reduce((total, row) => total + regularCount(row), 0);
+  const finalsOpening = regularWeeks === slots.length + 1 && lastRegular?.lateProject ? lastRegular : null;
+  const teachingCount = row => row === finalsOpening ? 0 : regularCount(row);
+  const required = regularWeeks - Number(Boolean(finalsOpening));
+  if (!slots.length || (required > slots.length && !compress)) {
+    throw new Error('This schedule needs ' + required + ' teaching weeks, but the selected term has ' +
+      slots.length + '. Adjust the module pacing in the source calendar before generating HTML.');
+  }
+  const summerPlan = new Map();
+  if (compress && required > slots.length) {
+    const teachingRows = rows.filter(row => teachingCount(row));
+    const extraWeeks = Math.max(0, slots.length - teachingRows.length);
+    let extraUsed = 0;
+    let firstSlot = 0;
+    for (const [index, row] of teachingRows.entries()) {
+      const count = teachingCount(row);
+      if (teachingRows.length > slots.length) {
+        const slot = Math.round(index * (slots.length - 1) / (teachingRows.length - 1));
+        summerPlan.set(row, Array(count).fill(slot));
+      } else {
+        const allocated = 1 + Math.min(count - 1, extraWeeks - extraUsed);
+        summerPlan.set(row, Array.from({ length: count }, (_, deadline) =>
+          firstSlot + Math.min(deadline, allocated - 1)));
+        firstSlot += allocated;
+        extraUsed += allocated - 1;
+      }
+    }
+  }
+  let next = 0;
+  const edits = [];
+  const notes = new Set();
+  const deadlines = [];
+  if (compress && required > slots.length) {
+    notes.add('Summer pacing shares some weeks across deadlines. Use the week menus to adjust the proposed plan.');
+  }
+  const review = rows.map((row, rowIndex) => {
+    if (row.finals && row.count !== 1 && !row.sharedFinalsWeek) throw new Error('Review the multi-deadline finals row for ' + row.title + '.');
+    const count = teachingCount(row);
+    const mapped = Array.from({ length: count }, (_, index) => {
+      const position = next + index;
+      const suggested = summerPlan.get(row)?.[index] ?? position;
+      const key = rowIndex + ':' + index;
+      return weekOverrides && weekOverrides.has(key)
+        ? weekChoices.find(slot => slot.week === weekOverrides.get(key)) : slots[suggested];
+    });
+    if (mapped.some(slot => !slot)) throw new Error('Choose an available week for ' + row.title + '.');
+    next += count;
+    if (row.sharedFinalsWeek) {
+      const first = end - (row.count - 1) * dayLength;
+      if (first < day(term.finals[0])) throw new Error(row.title + ': there are more deadlines than days in finals.');
+      for (let date = first; date <= end; date += dayLength) mapped.push({ ...finalSlot, date });
+    } else if (row.finals || row.projectWithFinalDeadline) {
+      mapped.push(finalSlot);
+    }
+    if (row === finalsOpening) {
+      const date = day(term.finals[0]);
+      mapped.push({ week:(monday(date) - monday(day(term.start))) / (7 * dayLength) + 1, date });
+      notes.add(row.title + ' is proposed for the first day of finals because the teaching weeks are full. Review this date alongside the preceding module.');
+    }
+    for (let index = count; index < mapped.length; index++) {
+      const week = weekOverrides?.get(rowIndex + ':' + index);
+      if (week === undefined || week === mapped[index].week) continue;
+      const slot = weekChoices.find(choice => choice.week === week);
+      if (!slot) throw new Error('Choose an available week for ' + row.title + '.');
+      mapped[index] = week === finalSlot.week ? finalSlot : slot;
+    }
+    const weeks = [...new Set(mapped.map(slot => slot.week))];
+    if (row.multiweekFinal && weeks[0] > 1) weeks.unshift(weeks[0] - 1);
+    for (const [index, slot] of mapped.entries()) {
+      const replacement = overrides.get(rowIndex + ':' + index);
+      if (replacement === undefined) continue;
+      const date = day(replacement);
+      if (!Number.isFinite(date) || date < day(term.start) || date > end) {
+        throw new Error(row.title + ': choose a date within the selected term.');
+      }
+      if (monday(date) !== monday(slot.date)) {
+        notes.add(row.title + ' has a date exception outside its scheduled week. Its week label is preserved.');
+      }
+      mapped[index] = { ...slot, date };
+    }
+    if (mapped.some((slot, index) => index > 0 && slot.date < mapped[index - 1].date)) {
+      throw new Error(row.title + ': enter its due dates in chronological order.');
+    }
+    deadlines.push({ weeks: 'Week' + (weeks.length > 1 ? 's ' : ' ') + weeks.join(', '),
+      dates: mapped.map(slot => new Date(slot.date).toISOString().slice(0, 10)),
+      teachingWeeks: mapped.slice(0, count).map(slot => slot.week),
+      slotWeeks: mapped.map(slot => slot.week) });
+    const dates = mapped.map(slot => monthDay(slot.date));
+    const weekNumbers = [weeks[0], weeks.at(-1)].map(week => String(week).padStart(2, '0'));
+    if (row.weekLabelCount === 1 && weeks.length > 1) {
+      weekNumbers[0] = weekNumbers.join(' &amp; ');
+    }
+    if (row.projectWithFinalDeadline) {
+      notes.add(row.title + ' has two due dates. Review the proposed weekly and final deadlines.');
+    }
+    for (const slot of mapped) {
+      for (const [name, from, to = from] of [...term.breaks, ...term.holidays]) {
+        if (slot.date >= day(from) && slot.date <= day(to)) {
+          notes.add(row.title + ' lands on ' + name + ' (' + readable(slot.date) + '). Review that date before pasting.');
+        }
+      }
+    }
+    if (weeks.length > 1 && Number(weeks.at(-1)) - Number(weeks[0]) + 1 !== weeks.length) {
+      notes.add(row.title + ' spans nonconsecutive weeks. Review its listed dates.');
+    }
+    if (row.editCombined) {
+      edits.push(...row.editCombined(weekNumbers.slice(0, row.weekLabelCount), dates));
+    } else {
+      const [weekToken] = row.weekTokens;
+      if (weekOverrides && weeks.length === 1 && row.weekLabelCount === 2 && row.weekTokens.length === 1) {
+        const compact = weekToken.text.match(/^(\s*)(weeks?)(?:\s|&nbsp;)*\d{1,2}.*\d{1,2}(\s*)$/i);
+        if (compact) {
+          const label = compact[2].replace(/s$/i, '');
+          edits.push({ ...weekToken, replacement: compact[1] + label + ' ' + weekNumbers[0] + compact[3] });
+        } else {
+          edits.push(...replaceTokens(row.weekTokens, weekNumberPattern, weekNumbers));
+        }
+      } else {
+        edits.push(...replaceTokens(row.weekTokens, weekNumberPattern, weekNumbers));
+      }
+      edits.push(...editDates(row.dateTokens, dates));
+    }
+    return [row.title, row.weekText + ' · ' + uniqueDateText(row.dateText),
+      'Week' + (weeks.length > 1 ? 's ' : ' ') + weeks.join(', ') + ' · ' + [...new Set(dates)].join(' & ')];
+  });
+  const html = edits.sort((a,b) => b.start - a.start).reduce((result, edit) =>
+    result.slice(0,edit.start) + edit.replacement + result.slice(edit.start + edit.text.length), source);
+  return { html, review, notes, deadlines, availableWeeks: weekOverrides ? weekChoices : [] };
+}
+
+const calendarStorageKey = 'canvas-rollover-term-calendars';
+let storedTerms = {};
+try {
+  storedTerms = JSON.parse(localStorage.getItem(calendarStorageKey) || '{}') || {};
+} catch { /* Local file storage can be restricted by the browser. */ }
+
+function termKey() {
+  return byId('season').value + ' ' + byId('year').value;
+}
+
+function selectedTerm() {
+  return storedTerms[termKey()]?.calendar || calendars[termKey()];
+}
+
+function isoDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(day(value)) &&
+    new Date(day(value)).toISOString().slice(0, 10) === value;
+}
+
+function validateTerm(calendar, year) {
+  const sequence = [calendar.start, calendar.lastClass, ...calendar.finals];
+  if (sequence.some((value, index) => !isoDate(value) || !value.startsWith(year + '-') ||
+      (index > 0 && value < sequence[index - 1]))) {
+    throw new Error('Enter the four term dates in order within the selected year.');
+  }
+  for (const [name, from, to = from] of [...calendar.breaks, ...calendar.holidays]) {
+    if (!name || !isoDate(from) || !isoDate(to) || from > to || from < calendar.start || to > calendar.finals[1]) {
+      throw new Error('Check the names and date ranges of breaks and holidays. Use YYYY-MM-DD within the term.');
+    }
+  }
+  return calendar;
+}
+
+function parseSlccCalendar(html, key) {
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  const year = key.slice(-4);
+  const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  function range(text) {
+    const parts = text.split(/\s*[-–—]\s*|\s+to\s+/i);
+    let month;
+    return parts.map(part => {
+      const match = part.match(/^(?:([a-z]+)\.?\s+)?(\d{1,2})(?:,?\s+\d{4})?$/i);
+      if (!match) throw new Error('Unrecognized SLCC date: ' + part);
+      if (match[1]) month = months.indexOf(match[1].slice(0, 3).toLowerCase()) + 1;
+      if (!month) throw new Error('SLCC date has no month: ' + text);
+      return year + '-' + String(month).padStart(2, '0') + '-' + match[2].padStart(2, '0');
+    });
+  }
+  let heading = '';
+  let fullTerm = false;
+  let foundTerm = false;
+  for (const node of document.querySelectorAll('h1,h2,h3,h4,h5,h6,table')) {
+    if (node.tagName !== 'TABLE') {
+      if (node.closest('table')) continue;
+      const title = normalize(node.textContent);
+      if (/^(?:Spring|Summer|Fall) \d{4}$/i.test(title)) {
+        heading = title;
+        foundTerm ||= heading.toLowerCase() === key.toLowerCase();
+        fullTerm = false;
+      } else if (/^(?:Full Term|\d+[- ]Week|[12](?:st|nd) Half|SLTech)/i.test(title)) {
+        fullTerm = /^Full Term/i.test(title);
+      }
+      continue;
+    }
+    if (heading.toLowerCase() !== key.toLowerCase()) continue;
+    const rows = Array.from(node.rows);
+    const hasFullTermLabel = rows.some(row => row.cells.length === 1 &&
+      /^Full Term\b/i.test(normalize(row.cells[0].textContent)));
+    if (!fullTerm && !hasFullTermLabel && !/^Full Term\b/i.test(normalize(node.textContent))) continue;
+    fullTerm = false;
+    const entries = rows.flatMap(row => row.cells.length === 2
+      ? [[normalize(row.cells[0].textContent), normalize(row.cells[1].textContent)]] : []);
+    const start = entries.find(([,label]) => /^classes begin$/i.test(label));
+    const last = entries.find(([,label]) => /^last day of classes$/i.test(label));
+    const finals = entries.find(([,label]) => /^final exams?$/i.test(label));
+    if (!start || !last || !finals) continue;
+    const finalsRange = range(finals[0]);
+    const calendar = {
+      start: range(start[0])[0], lastClass: range(last[0])[0],
+      finals: [finalsRange[0], finalsRange.at(-1)], breaks: [], holidays: []
+    };
+    for (const [dates, label] of entries) {
+      if (!/no classes/i.test(label) || !/^(?:[a-z]+\.?\s+)?\d/i.test(dates)) continue;
+      const days = range(dates);
+      if (days[0] < calendar.start || days.at(-1) > calendar.finals[1]) continue;
+      const list = /break|thanksgiving/i.test(label) ? calendar.breaks : calendar.holidays;
+      list.push([label.split(' (')[0], days[0], days.at(-1)]);
+    }
+    return validateTerm(calendar, year);
+  }
+  throw new Error(foundTerm
+    ? 'Could not read the full-term dates in SLCC’s ' + key + ' calendar.'
+    : 'Could not find ' + key + ' on the SLCC calendar page.');
+}
+
+function saveTerm(key, calendar, source) {
+  storedTerms[key] = { calendar, source, checked: new Date().toLocaleDateString('en-US', { dateStyle: 'medium' }) };
+  try { localStorage.setItem(calendarStorageKey, JSON.stringify(storedTerms)); } catch { /* Keep dates for this session. */ }
+  if (termKey() === key) refreshSelection();
+}
+
+byId('refresh-calendar').addEventListener('click', async () => {
+  const button = byId('refresh-calendar');
+  const key = termKey();
+  button.disabled = true;
+  byId('calendar-status').textContent = 'Checking ' + key + '…';
+  try {
+    const response = await fetch(byId('calendar-link').href, {
+      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12000)
+    });
+    if (!response.ok) throw new Error('SLCC returned an error.');
+    saveTerm(key, parseSlccCalendar(await response.text(), key), 'SLCC refresh');
+    byId('calendar-status').textContent = key + ' dates refreshed from SLCC.';
+  } catch (error) {
+    byId('calendar-options').open = true;
+    byId('calendar-status').textContent = /^Could not (read|find)/.test(error.message)
+      ? error.message + ' Import the calendar HTML or enter dates below.'
+      : 'Direct refresh was unavailable. Import the SLCC calendar HTML or enter dates below.';
+  } finally {
+    button.disabled = false;
+  }
+});
+
+byId('calendar-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const key = termKey();
+  try {
+    saveTerm(key, parseSlccCalendar(await file.text(), key), 'SLCC HTML import');
+    byId('calendar-status').textContent = key + ' dates imported.';
+  } catch (error) {
+    byId('calendar-status').textContent = error.message;
+  } finally {
+    event.target.value = '';
+  }
+});
+
+byId('save-term').addEventListener('click', () => {
+  const key = termKey();
+  try {
+    const calendar = {
+      start: byId('term-start').value, lastClass: byId('term-last').value,
+      finals: [byId('finals-start').value, byId('finals-end').value],
+      breaks: byId('manual-breaks').value.split(/\r?\n/).filter(line => line.trim()).map(line =>
+        line.split('|').map(value => value.trim())), holidays: []
+    };
+    saveTerm(key, validateTerm(calendar, key.slice(-4)), 'Entered manually');
+    byId('calendar-status').textContent = key + ' dates are ready to use.';
+  } catch (error) {
+    byId('calendar-status').textContent = error.message;
+  }
+});
+
+function refreshSelection() {
+  byId('result').hidden = true;
+  byId('review-empty').hidden = false;
+  byId('review-actions').hidden = true;
+  byId('review-term').textContent = '';
+  byId('calendar-status').textContent = '';
+  if (!byId('raw-html').hidden) toggleHtml(false);
+  byId('status').textContent = '';
+  byId('status').removeAttribute('data-error');
+  byId('copy-status').textContent = '';
+  const term = selectedTerm();
+  const saved = storedTerms[termKey()];
+  byId('generate').disabled = !term;
+  byId('term-summary').textContent = term
+    ? 'Classes ' + readable(day(term.start)) + '–' + readable(day(term.lastClass)) +
+      ' · Finals ' + term.finals.map(value => readable(day(value))).join('–') +
+      term.breaks.map(([name,from,to]) => ' · ' + name + ' ' + readable(day(from)) + '–' + readable(day(to))).join('')
+      + ' · ' + (saved ? saved.source + ' · ' + saved.checked : 'Checked Dec 8, 2026')
+    : 'Dates are needed for ' + termKey() + '. Refresh, import, or enter the term dates.';
+  for (const [id,value] of [['term-start',term?.start],['term-last',term?.lastClass],
+      ['finals-start',term?.finals[0]],['finals-end',term?.finals[1]]]) {
+    byId(id).value = value || '';
+  }
+  byId('manual-breaks').value = term ? [...term.breaks, ...term.holidays].map(row => row.join(' | ')).join('\n') : '';
+}
+
+function renderOutput(result) {
+  byId('output').value = result.html;
+  byId('notes').replaceChildren(...Array.from(result.notes, text => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  }));
+  byId('notes').hidden = !result.notes.size;
+  byId('copy').disabled = false;
+}
+
+function renderReview(result, term, overrides = new Map(), suggested = result) {
+  byId('review').replaceChildren();
+  for (const [index, [title, original]] of result.review.entries()) {
+    const row = byId('review').insertRow();
+    row.insertCell().textContent = title;
+    row.insertCell().textContent = result.deadlines[index].weeks;
+    row.insertCell().textContent = original.split(' · ').at(-1);
+    const cell = row.insertCell();
+    for (const [dateIndex, value] of result.deadlines[index].dates.entries()) {
+      const field = document.createElement('input');
+      field.type = 'date';
+      field.value = value;
+      field.min = term.start;
+      field.max = term.finals[1];
+      field.required = true;
+      field.dataset.deadline = index + ':' + dateIndex;
+      field.dataset.proposed = suggested.deadlines[index].dates[dateIndex];
+      field.dataset.current = value;
+      field.setAttribute('aria-label', title + ', due date ' + (dateIndex + 1));
+      const editor = document.createElement('div');
+      editor.className = 'date-editor';
+      const badge = document.createElement('span');
+      badge.className = 'edited';
+      badge.textContent = 'Edited';
+      badge.hidden = !overrides.has(field.dataset.deadline);
+      editor.append(field, badge);
+      const week = result.deadlines[index].slotWeeks[dateIndex];
+      if (result.availableWeeks.length && week !== undefined) {
+        const select = document.createElement('select');
+        select.className = 'summer-week';
+        select.dataset.week = field.dataset.deadline;
+        select.setAttribute('aria-label', title + ', week for deadline ' + (dateIndex + 1));
+        for (const slot of result.availableWeeks) {
+          const option = document.createElement('option');
+          option.value = slot.week;
+          option.textContent = 'Week ' + slot.week;
+          select.append(option);
+        }
+        select.value = week;
+        cell.append(select);
+      }
+      cell.append(editor);
+    }
+    const separate = document.createElement('button');
+    separate.type = 'button';
+    separate.className = 'secondary separate-dates';
+    separate.textContent = 'Edit dates separately';
+    separate.hidden = true;
+    separate.addEventListener('click', () => {
+      cell.dataset.separate = 'true';
+      groupDateEditors(cell);
+      cell.querySelectorAll('[data-deadline]')[1]?.focus();
+    });
+    cell.append(separate);
+    groupDateEditors(cell);
+  }
+}
+
+function groupDateEditors(cell) {
+  const seen = new Set();
+  const fields = cell.querySelectorAll('[data-deadline]');
+  for (const field of fields) {
+    const duplicate = Boolean(field.value) && seen.has(field.value);
+    field.parentElement.hidden = duplicate && cell.dataset.separate !== 'true';
+    seen.add(field.value);
+  }
+  cell.querySelector('.separate-dates').hidden = fields.length < 2;
+}
+
+function weekSelections() {
+  return new Map(Array.from(byId('review').querySelectorAll('[data-week]'),
+    select => [select.dataset.week, Number(select.value)]));
+}
+
+function dateExceptions(except) {
+  const overrides = new Map();
+  for (const field of byId('review').querySelectorAll('[data-deadline]')) {
+    const changed = field.value !== field.dataset.proposed && field.dataset.deadline !== except;
+    field.nextElementSibling.hidden = !changed;
+    if (changed) overrides.set(field.dataset.deadline, field.value);
+  }
+  return overrides;
+}
+
+function updateReview(changedWeek) {
+  const overrides = dateExceptions(changedWeek);
+  const weeks = weekSelections();
+  const compress = byId('season').value === 'Summer';
+  const source = byId('source').value;
+  const term = selectedTerm();
+  const weekday = Number(byId('weekday').value);
+  byId('copy-status').textContent = '';
+  try {
+    const result = rollover(source, term, weekday, overrides, weeks, compress);
+    renderOutput(result);
+    if (changedWeek) {
+      const suggested = rollover(source, term, weekday, new Map(), weeks, compress);
+      renderReview(result, term, overrides, suggested);
+      byId('review').querySelector('[data-week="' + changedWeek + '"]')?.focus();
+    } else {
+      for (const cell of byId('review').querySelectorAll('td:last-child')) groupDateEditors(cell);
+    }
+    byId('override-status').textContent = overrides.size ? 'Date exceptions are included in the HTML.' : '';
+  } catch (error) {
+    byId('output').value = '';
+    byId('copy').disabled = true;
+    byId('override-status').textContent = error.message;
+  }
+}
+
+byId('review').addEventListener('input', event => {
+  const field = event.target;
+  if (field.dataset.deadline === undefined) return;
+  for (const other of field.closest('td').querySelectorAll('[data-deadline]')) {
+    if (other.parentElement.hidden && other.dataset.current === field.dataset.current) {
+      other.value = field.value;
+      other.dataset.current = field.value;
+    }
+  }
+  field.dataset.current = field.value;
+  updateReview();
+});
+byId('review').addEventListener('change', event => {
+  if (event.target.dataset.week !== undefined) updateReview(event.target.dataset.week);
+});
+
+byId('reset').addEventListener('click', () => {
+  byId('source').value = '';
+  byId('output').value = '';
+  byId('review').replaceChildren();
+  byId('notes').replaceChildren();
+  refreshSelection();
+  byId('source-status').textContent = '';
+  byId('source').focus();
+});
+function toggleHtml(open) {
+  byId('raw-html').hidden = !open;
+  byId('toggle-html').textContent = open ? 'Hide HTML' : 'View HTML';
+  byId('toggle-html').setAttribute('aria-expanded', String(open));
+}
+
+byId('toggle-html').addEventListener('click', () => {
+  const open = byId('raw-html').hidden;
+  toggleHtml(open);
+  if (open) byId('output').focus();
+});
+for (const name of ['season','year','weekday']) byId(name).addEventListener('change', refreshSelection);
+let previewTimer;
+byId('source').addEventListener('input', () => {
+  refreshSelection();
+  clearTimeout(previewTimer);
+  byId('source-status').textContent = '';
+  previewTimer = setTimeout(() => {
+    if (!byId('source').value.trim()) return;
+    try {
+      const count = readRows(byId('source').value).length;
+      byId('source-status').textContent = count + (count === 1 ? ' schedule row found' : ' schedule rows found');
+    } catch (error) {
+      byId('source-status').textContent = error.message;
+    }
+  }, 140);
+});
+byId('rollover').addEventListener('submit', event => {
+  event.preventDefault();
+  refreshSelection();
+  const term = selectedTerm();
+  if (!term) return;
+  try {
+    const compress = byId('season').value === 'Summer';
+    const result = rollover(byId('source').value, term, Number(byId('weekday').value), new Map(), new Map(), compress);
+    renderOutput(result);
+    renderReview(result, term);
+    byId('override-status').textContent = '';
+    byId('result').hidden = false;
+    byId('review-actions').hidden = false;
+    byId('review-empty').hidden = true;
+    byId('review-term').textContent = termKey();
+    byId('status').textContent = result.review.length + (result.review.length === 1 ? ' schedule row found. If you expected more, check the pasted calendar before copying.' : ' schedule rows ready to review.');
+    if (matchMedia('(max-width: 870px)').matches) byId('review-panel').scrollIntoView({ block:'start' });
+  } catch (error) {
+    byId('status').textContent = error.message;
+    byId('status').setAttribute('data-error', '');
+    byId('status').focus();
+  }
+});
+byId('copy').addEventListener('click', async () => {
+  const output = byId('output');
+  try {
+    if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(output.value);
+    byId('copy-status').textContent = 'Copied';
+  } catch {
+    toggleHtml(true);
+    output.focus();
+    output.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { /* Keep the output selected for manual copy. */ }
+    byId('copy-status').textContent = copied ? 'Copied' : 'Press ⌘C or Ctrl+C to copy the selected HTML.';
+  }
+});
+refreshSelection();
+</script>
+</html>

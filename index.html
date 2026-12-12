@@ -104,7 +104,8 @@ td input { width: 132px; max-width: 100%; padding: 5px }
 .edited { padding: 2px 6px; border-radius: 4px; color: #432b34; background: #ead6dc; border: 1px solid var(--mauve); font-size: 11px; font-weight: 700 }
 #notes { font-size: 13px; padding-left: 18px }
 [hidden] { display: none !important }
-.separate-dates { padding: 2px 7px; font-size: 11px; margin-top: 4px }
+.separate-dates, .split-deadline { padding: 2px 7px; font-size: 11px; margin-top: 4px }
+.split-deadline { display: block }
 .summer-week { display: block; margin: 3px 0; padding: 4px; max-width: 100% }
 @media(max-width: 870px) {
   .workspace { grid-template-columns: minmax(0, 1fr) }
@@ -326,6 +327,22 @@ function uniqueDateText(text) {
     .reduce((value, range) => value.slice(0, range.start) + range.replacement + value.slice(range.end), text);
 }
 
+const monthAbbreviations = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+
+// Days from a module's first listed deadline to each of its deadlines, so a module split
+// within one week keeps the same spacing when its copied HTML is rolled over again.
+function deadlineOffsets(dates) {
+  const ordinals = dates.map(text => {
+    const numeric = text.match(/(\d{1,2})\/(\d{1,2})/);
+    const named = text.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?(?:\s|&nbsp;|&#160;|&#xA0;)*(\d{1,2})\b/i);
+    const [month, date] = numeric ? [numeric[1], numeric[2]]
+      : named ? [monthAbbreviations.indexOf(named[1].slice(0, 3).toLowerCase()) + 1, named[2]] : [];
+    return month ? Date.UTC(2001, Number(month) - 1, Number(date)) / dayLength : NaN;
+  });
+  if (ordinals.some(value => !Number.isFinite(value))) return null;
+  return ordinals.map(value => (value - ordinals[0] + 365) % 365);
+}
+
 function scheduleEntries(row) {
   const cells = Array.from(row.children);
   const scheduleLink = 'a[href*="/modules/"], a[href*="/assignments/"]';
@@ -405,6 +422,7 @@ function readRows(source, forPdf = false) {
     const dateRemainder = dateText.replace(/^(?:due(?:\s+dates?)?)\s*:?\s*/i, '').replace(datePattern, '')
       .replace(/\band\b|[&,\s]/gi, '');
     const count = dates.length;
+    const dateOffsets = count > 1 ? deadlineOffsets(dates) : null;
     const weekSpan = week ? Number(week[2] || week[1]) - Number(week[1]) + 1 : 0;
     const validSpan = count > 0 && weekSpan >= 1;
     const context = title + ' shows “' + weekText + '” and “' + dateText + '”. ';
@@ -420,7 +438,7 @@ function readRows(source, forPdf = false) {
       throw new Error(context + 'The number of dates does not match the week label.');
     }
     if (combined) {
-      rows.push({ title, weekText, dateText, count, startWeek, endWeek, presentation, finals, projectWithFinalDeadline, multiweekFinal, sharedFinalsWeek, weekLabelCount: week[2] ? 2 : 1,
+      rows.push({ title, weekText, dateText, count, dateOffsets, startWeek, endWeek, presentation, finals, projectWithFinalDeadline, multiweekFinal, sharedFinalsWeek, weekLabelCount: week[2] ? 2 : 1,
         lateProject: /\bfinal project\b/i.test(title) && count === 1,
         editCombined: (weeks, due) => combinedEdits(weekCell, marker, tokens, weeks, due) });
       continue;
@@ -431,7 +449,7 @@ function readRows(source, forPdf = false) {
         matchCount(dateTokens, datePattern) !== count) {
       throw new Error(context + 'The week numbers or dates are split across unsupported markup.');
     }
-    rows.push({ title, weekText, dateText, count, startWeek, endWeek, presentation, weekTokens, dateTokens,
+    rows.push({ title, weekText, dateText, count, dateOffsets, startWeek, endWeek, presentation, weekTokens, dateTokens,
       weekLabelCount: week[2] ? 2 : 1, finals, projectWithFinalDeadline, multiweekFinal });
   }
   if (!rows.length) throw new Error('No schedule rows found. Paste the Canvas home-page HTML with its week and due-date entries.');
@@ -458,20 +476,24 @@ function teachingSlots(term, dueWeekday) {
   return slots;
 }
 
-function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides = null, compress = Boolean(weekOverrides), splitLast = false) {
+function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides = null, compress = Boolean(weekOverrides), splits = new Set()) {
   const rows = readRows(source);
   const slots = teachingSlots(term, dueWeekday);
   const end = day(term.finals[1]);
-  const finalSlot = { week:(monday(end) - monday(day(term.start))) / (7 * dayLength) + 1, date:end };
+  const weekOf = date => (monday(date) - monday(day(term.start))) / (7 * dayLength) + 1;
+  const finalSlot = { week:weekOf(end), date:end };
   const weekChoices = slots.some(slot => slot.week === finalSlot.week)
     ? slots : [...slots, finalSlot];
   const lastRow = rows.at(-1);
   const penultimateRow = rows.at(-2);
-  const lastTeachingSlot = slots.findLast(slot => slot.week < finalSlot.week);
-  const canSplitLast = Boolean(weekOverrides && !compress && lastRow.count === 1 && lastTeachingSlot);
   if (!compress && lastRow.endWeek === finalSlot.week) {
     if (lastRow.count === 1 && lastRow.startWeek === finalSlot.week) {
       lastRow.finals = true;
+    } else if (lastRow.count > 1 && lastRow.startWeek === finalSlot.week &&
+        !lastRow.sharedFinalsWeek && lastRow.dateOffsets) {
+      // A last module split within the finals week keeps both deadlines in finals next time.
+      lastRow.finals = true;
+      lastRow.finalsSplit = true;
     } else if (lastRow.count === 2 && lastRow.startWeek < finalSlot.week) {
       // A copied calendar with a split last module must be valid input on its next rollover.
       lastRow.finals = false;
@@ -489,8 +511,20 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
   const sharedLastTeachingSlot = !compress && lastRow.projectWithFinalDeadline &&
     lastRow.endWeek === finalSlot.week && penultimateRow?.endWeek === lastRow.startWeek
     ? weekChoices.find(slot => slot.week === lastRow.startWeek) : undefined;
+  // Deadlines pasted back from a split module: extra deadlines in the module's own week, or
+  // a last deadline that shares the following module's first week, do not use a teaching week.
+  const span = row => row.endWeek - row.startWeek + 1;
+  const sameWeekExtras = row => !row.finals && !row.projectWithFinalDeadline && !row.multiweekFinal &&
+    !row.sharedFinalsWeek && row.dateOffsets && row.count > span(row) ? row.count - span(row) : 0;
+  // A split pasted back as "Week 08 & 10" shares week 10 with the module that starts there.
+  const sharesNext = new Map(rows.flatMap((row, index) => {
+    if (row.finals || row.projectWithFinalDeadline || sameWeekExtras(row) || row.count < 2 || span(row) < 2) return [];
+    const target = rows.slice(index + 1).filter(other =>
+      other.startWeek > row.startWeek && other.startWeek <= row.endWeek).at(-1);
+    return target ? [[row, target]] : [];
+  }));
   const regularCount = row => row.finals || (row === lastRow && sharedLastTeachingSlot)
-    ? 0 : row.count - Number(row.projectWithFinalDeadline);
+    ? 0 : row.count - Number(row.projectWithFinalDeadline) - sameWeekExtras(row) - Number(sharesNext.has(row));
   const regularRows = rows.filter(row => regularCount(row));
   const lastRegular = regularRows.at(-1);
   const regularWeeks = rows.reduce((total, row) => total + regularCount(row), 0);
@@ -526,6 +560,8 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
       }
     }
   }
+  const slotStart = new Map();
+  rows.reduce((position, row) => { slotStart.set(row, position); return position + teachingCount(row); }, 0);
   let next = 0;
   const edits = [];
   const notes = new Set();
@@ -534,7 +570,7 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
     notes.add('Summer pacing shares some weeks across deadlines. Use the week menus to adjust the proposed plan.');
   }
   const review = rows.map((row, rowIndex) => {
-    if (row.finals && row.count !== 1 && !row.sharedFinalsWeek) throw new Error('Review the multi-deadline finals row for ' + row.title + '.');
+    if (row.finals && row.count !== 1 && !row.sharedFinalsWeek && !row.finalsSplit) throw new Error('Review the multi-deadline finals row for ' + row.title + '.');
     const count = teachingCount(row);
     const mapped = Array.from({ length: count }, (_, index) => {
       const position = next + index;
@@ -546,7 +582,35 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
     if (mapped.some(slot => !slot)) throw new Error('Choose an available week for ' + row.title + '.');
     next += count;
     if (row === lastRow && sharedLastTeachingSlot) mapped.push(sharedLastTeachingSlot);
-    if (row.sharedFinalsWeek) {
+    if (sharesNext.has(row)) {
+      const target = sharesNext.get(row);
+      const finalsStart = day(term.finals[0]);
+      const shared = target.finals ? finalSlot
+        : target === finalsOpening ? { week:weekOf(finalsStart), date:finalsStart }
+        : slots[summerPlan.get(target)?.[0] ?? slotStart.get(target)];
+      if (!shared) throw new Error('Choose an available week for ' + row.title + '.');
+      mapped.push(shared);
+    }
+    const extras = sameWeekExtras(row);
+    if (extras) {
+      // Keep the original spacing and keep every deadline in the module's week, moving the
+      // group earlier when the spacing would otherwise run past the end of that week.
+      const base = mapped[count - 1];
+      const total = (row.dateOffsets[count + extras - 1] - row.dateOffsets[count - 1]) * dayLength;
+      const weekEnd = Math.min(end, monday(base.date) + 6 * dayLength);
+      const anchor = Math.max(monday(base.date), day(term.start), Math.min(base.date, weekEnd - total));
+      mapped[count - 1] = { ...base, date:anchor };
+      for (let index = count; index < count + extras; index++) {
+        const date = Math.min(weekEnd, anchor + (row.dateOffsets[index] - row.dateOffsets[count - 1]) * dayLength);
+        mapped.push({ week:weekOf(date), date });
+      }
+    }
+    if (row.finalsSplit) {
+      for (const offset of row.dateOffsets) {
+        const date = Math.max(day(term.start), end - (row.dateOffsets.at(-1) - offset) * dayLength);
+        mapped.push({ week:weekOf(date), date });
+      }
+    } else if (row.sharedFinalsWeek) {
       const first = end - (row.count - 1) * dayLength;
       if (first < day(term.finals[0])) throw new Error(row.title + ': there are more deadlines than days in finals.');
       for (let date = first; date <= end; date += dayLength) mapped.push({ ...finalSlot, date });
@@ -565,20 +629,24 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
       if (!slot) throw new Error('Choose an available week for ' + row.title + '.');
       mapped[index] = week === finalSlot.week ? finalSlot : slot;
     }
-    const splitting = splitLast && canSplitLast && row === lastRow;
+    // An added split keeps the module's current deadline first. The added deadline defaults to
+    // the next available week, or to the following day when it shares the first deadline's week.
+    const splittable = row.count === 1 && mapped.length === 1;
+    const splitting = splittable && splits.has(rowIndex);
     if (splitting) {
-      const firstDefault = mapped[0].week < finalSlot.week ? mapped[0] : lastTeachingSlot;
-      const chooseSlot = (index, fallback) => {
-        const week = weekOverrides.get(rowIndex + ':' + index);
-        if (week === undefined) return fallback;
-        return week === finalSlot.week ? finalSlot : weekChoices.find(slot => slot.week === week);
+      const [first] = mapped;
+      const sameWeek = () => {
+        const date = first.date + dayLength;
+        return date <= end && monday(date) === monday(first.date) ? { week:first.week, date } : { ...first };
       };
-      const first = chooseSlot(0, firstDefault);
-      const second = chooseSlot(1, finalSlot);
-      if (!first || !second || first.week > second.week) {
-        throw new Error(row.title + ': choose the split weeks in order.');
+      const chosen = weekOverrides?.get(rowIndex + ':1');
+      const second = chosen === undefined ? weekChoices.find(slot => slot.week > first.week) || sameWeek()
+        : chosen === first.week ? sameWeek()
+        : chosen === finalSlot.week ? finalSlot : weekChoices.find(slot => slot.week === chosen);
+      if (!second || second.week < first.week) {
+        throw new Error(row.title + ': choose a split deadline week on or after the first deadline’s week.');
       }
-      mapped.splice(0, mapped.length, first, second);
+      mapped.push(second);
     }
     const weeks = [...new Set(mapped.map(slot => slot.week))];
     if (row.multiweekFinal && !splitting && weeks[0] > 1) weeks.unshift(weeks[0] - 1);
@@ -597,10 +665,14 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
     if (mapped.some((slot, index) => index > 0 && slot.date < mapped[index - 1].date)) {
       throw new Error(row.title + ': enter its due dates in chronological order.');
     }
+    if (splitting && mapped[0].date === mapped[1].date) {
+      notes.add(row.title + ' has both split deadlines on ' + readable(mapped[0].date) +
+        '. Change one date so the copied HTML lists both deadlines.');
+    }
     deadlines.push({ weeks: 'Week' + (weeks.length > 1 ? 's ' : ' ') + weeks.join(', '),
       dates: mapped.map(slot => new Date(slot.date).toISOString().slice(0, 10)),
       teachingWeeks: mapped.slice(0, count).map(slot => slot.week),
-      slotWeeks: mapped.map(slot => slot.week) });
+      slotWeeks: mapped.map(slot => slot.week), splittable, split: splitting });
     const dates = mapped.map(slot => monthDay(slot.date));
     const weekNumbers = [weeks[0], weeks.at(-1)].map(week => String(week).padStart(2, '0'));
     if (row.weekLabelCount === 1 && weeks.length > 1) {
@@ -642,7 +714,7 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
   const html = edits.sort((a,b) => b.start - a.start).reduce((result, edit) =>
     result.slice(0,edit.start) + edit.replacement + result.slice(edit.start + edit.text.length), source);
   return { html, review, notes, deadlines, availableWeeks: weekOverrides ? weekChoices : [],
-    finalsWeek: !compress ? finalSlot.week : null, canSplitLast, splitLast: splitLast && canSplitLast };
+    finalsWeek: !compress ? finalSlot.week : null };
 }
 
 const calendarStorageKey = 'canvas-rollover-term-calendars';
@@ -798,10 +870,11 @@ byId('save-term').addEventListener('click', () => {
   }
 });
 
-let splitLastModule = false;
+// Row indexes of modules with an added split deadline in the current review.
+let splitModules = new Set();
 
 function refreshSelection() {
-  splitLastModule = false;
+  splitModules = new Set();
   byId('result').hidden = true;
   byId('review-empty').hidden = false;
   byId('review-actions').hidden = true;
@@ -897,13 +970,15 @@ function renderReview(result, term, overrides = new Map(), suggested = result) {
     });
     cell.append(separate);
     groupDateEditors(cell);
-    if (result.canSplitLast && index === result.review.length - 1) {
+    const deadline = result.deadlines[index];
+    if (deadline.splittable && result.availableWeeks.length) {
       const split = document.createElement('button');
       split.type = 'button';
-      split.className = 'secondary separate-dates';
-      split.dataset.finalsSplit = '';
-      split.textContent = result.splitLast ? 'Remove split deadline' : 'Add split deadline';
-      split.addEventListener('click', () => updateReview(undefined, !result.splitLast, index));
+      split.className = 'secondary split-deadline';
+      split.dataset.split = index;
+      split.textContent = deadline.split ? 'Remove split deadline' : 'Add split deadline';
+      split.setAttribute('aria-label', split.textContent + ' for ' + title);
+      split.addEventListener('click', () => updateReview(undefined, { row:index, add:!deadline.split }));
       cell.append(split);
     }
   }
@@ -935,13 +1010,16 @@ function dateExceptions(except) {
   return overrides;
 }
 
-function updateReview(changedWeek, nextSplit = splitLastModule, splitRow) {
+function updateReview(changedWeek, splitChange) {
   const overrides = dateExceptions(changedWeek);
   const weeks = weekSelections();
-  if (splitRow !== undefined) {
-    weeks.delete(splitRow + ':0');
-    weeks.delete(splitRow + ':1');
-    overrides.delete(splitRow + ':1');
+  const splits = new Set(splitModules);
+  if (splitChange) {
+    // Adding or removing a split only changes the added deadline; the first one is kept.
+    weeks.delete(splitChange.row + ':1');
+    overrides.delete(splitChange.row + ':1');
+    if (splitChange.add) splits.add(splitChange.row);
+    else splits.delete(splitChange.row);
   }
   const compress = byId('season').value === 'Summer';
   const source = byId('source').value;
@@ -949,13 +1027,13 @@ function updateReview(changedWeek, nextSplit = splitLastModule, splitRow) {
   const weekday = Number(byId('weekday').value);
   byId('copy-status').textContent = '';
   try {
-    const result = rollover(source, term, weekday, overrides, weeks, compress, nextSplit);
+    const result = rollover(source, term, weekday, overrides, weeks, compress, splits);
     renderOutput(result);
-    if (changedWeek || splitRow !== undefined) {
-      const suggested = rollover(source, term, weekday, new Map(), weeks, compress, nextSplit);
-      splitLastModule = result.splitLast;
+    splitModules = splits;
+    if (changedWeek || splitChange) {
+      const suggested = rollover(source, term, weekday, new Map(), weeks, compress, splits);
       renderReview(result, term, overrides, suggested);
-      const selector = changedWeek ? '[data-week="' + changedWeek + '"]' : '[data-finals-split]';
+      const selector = changedWeek ? '[data-week="' + changedWeek + '"]' : '[data-split="' + splitChange.row + '"]';
       byId('review').querySelector(selector)?.focus();
     } else {
       for (const cell of byId('review').querySelectorAll('td:last-child')) groupDateEditors(cell);

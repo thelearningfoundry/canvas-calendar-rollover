@@ -188,7 +188,7 @@ td input { width: 132px; max-width: 100%; padding: 5px }
 <ul id="notes" hidden></ul>
 <div class="scroll">
 <table>
-<thead><tr><th scope="col">Course item</th><th scope="col">Week</th><th scope="col">Original</th><th scope="col">Proposed</th></tr></thead>
+<thead><tr><th scope="col">Course item</th><th scope="col">Proposed week</th><th scope="col">Original date</th><th scope="col">Proposed date</th></tr></thead>
 <tbody id="review"></tbody>
 </table>
 </div>
@@ -226,7 +226,8 @@ const readable = time => new Intl.DateTimeFormat('en-US', {
 }).format(time);
 const normalize = value => value.replace(/\s+/g, ' ').trim();
 const weekPattern = /^WEEK(?:S|\(S\))?\s*:?\s*(\d{1,2})(?:\s*(?:[-–—&/]|to|and)\s*(?:WEEKS?\s+)?(\d{1,2}))?$/i;
-const datePattern = /\b\d{1,2}\/\d{1,2}(?![\d/])/g;
+// Match the weekday too so a converted deadline cannot retain an outdated weekday label.
+const datePattern = /\b(?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\.?,?(?:\s|&nbsp;|&#160;|&#xA0;)+)?(?:\d{1,2}\/\d{1,2}(?![\d/])|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:\s|&nbsp;|&#160;|&#xA0;)*\d{1,2}(?![\w/]))/gi;
 
 const weekNumberPattern = /\b\d{1,2}\b/g;
 
@@ -247,7 +248,13 @@ function replaceTokens(tokens, pattern, values) {
   }));
 }
 
-const combinedPattern = /^(WEEK(?:S|\(S\))?\s*:?\s*\d{1,2}(?:\s*(?:[-–—&]|to|and)\s*\d{1,2})?)\s*[-–—:]\s*((?:due\s*:?\s*)?\d{1,2}\/.*)$/i;
+const combinedPattern = /^(WEEK(?:S|\(S\))?\s*:?\s*\d{1,2}(?:\s*(?:[-–—&]|to|and)\s*\d{1,2})?)\s*[-–—:]\s*(.+)$/i;
+
+function combinedSchedule(text) {
+  const parts = normalize(text).match(combinedPattern);
+  const due = parts?.[2].replace(/^due\s*:?\s*/i, '');
+  return due && Array.from(due.matchAll(datePattern))[0]?.index === 0 ? parts : null;
+}
 
 function dateReplacements(matches, values) {
   return matches.flatMap((match, index) => {
@@ -256,7 +263,10 @@ function dateReplacements(matches, values) {
       const previous = matches[index - 1];
       return [{ start: previous.index + previous[0].length, end, replacement: '' }];
     }
-    return [{ start: match.index, end, replacement: values[index] }];
+    const replacements = index === matches.length - 1
+      ? values.slice(index).filter((value, offset) => offset === 0 || value !== values[index + offset - 1])
+      : [values[index]];
+    return [{ start: match.index, end, replacement: replacements.join(' &amp; ') }];
   });
 }
 
@@ -285,12 +295,15 @@ function combinedEdits(cell, marker, tokens, weekNumbers, dates) {
   const raw = pieces.map(piece => piece.text).join('');
   const dateMatches = Array.from(raw.matchAll(datePattern));
   const weekMatches = Array.from(raw.slice(0, dateMatches[0]?.index).matchAll(weekNumberPattern));
-  if (dateMatches.length !== dates.length || weekMatches.length !== weekNumbers.length) {
+  if (!dateMatches.length || dateMatches.length > dates.length || weekMatches.length !== weekNumbers.length) {
     throw new Error('The combined week and due date text could not be mapped back to the original HTML.');
   }
-  const weekRanges = weekMatches.map((match, index) => ({
-    start: match.index, end: match.index + match[0].length, replacement: weekNumbers[index]
-  }));
+  const weekRanges = weekMatches.length === 2 && weekNumbers[0] === weekNumbers[1]
+    ? [{ start: weekMatches[0].index, end: weekMatches[1].index + weekMatches[1][0].length,
+        replacement: weekNumbers[0] }]
+    : weekMatches.map((match, index) => ({
+        start: match.index, end: match.index + match[0].length, replacement: weekNumbers[index]
+      }));
   return editTokenRanges(pieces, [...weekRanges, ...dateReplacements(dateMatches, dates)]);
 }
 
@@ -316,7 +329,7 @@ function scheduleEntries(row) {
     const scheduleCell = cells.find(cell => cell !== moduleCell);
     const links = Array.from(moduleCell.querySelectorAll(scheduleLink)).filter(link => normalize(link.textContent));
     const entries = Array.from(scheduleCell.querySelectorAll('p, li')).filter(entry =>
-      combinedPattern.test(normalize(entry.textContent)));
+      combinedSchedule(entry.textContent));
     if (!entries.length || !links.length) return [];
     if (entries.length === 1) {
       const module = moduleCell.querySelector('a[href*="/modules/"]');
@@ -344,6 +357,13 @@ function scheduleEntries(row) {
       ? [[moduleCell, weekCell, dateCell]] : [];
   }
   if (links.length === 1) return [[links[0], weekCell, dateCell]];
+  // Some older Canvas pages wrap the module number and name in separate links.
+  if (links.length === 2 && weeks.length === 1 && dates.length === 1 &&
+      /^Module\s+\d+\s*:\s*$/i.test(normalize(links[0].textContent)) &&
+      !/^Module\s+\d+\b/i.test(normalize(links[1].textContent))) {
+    const title = links.map(link => normalize(link.textContent)).join(' ');
+    return [[{textContent: title}, weekCell, dateCell]];
+  }
   if (!weeks.length && !dates.length) return [];
   if (weeks.length !== links.length || dates.length !== links.length) {
     throw new Error('The group starting with ' + normalize(links[0].textContent) +
@@ -368,7 +388,7 @@ function readRows(source) {
   const rows = [];
   const entries = Array.from(template.content.querySelectorAll('.bs-row, tr')).flatMap(scheduleEntries);
   for (const [link, weekCell, dateCell, combined] of entries) {
-    const parts = combined ? normalize(weekCell.textContent).match(combinedPattern) : null;
+    const parts = combined ? combinedSchedule(weekCell.textContent) : null;
     const weekText = parts ? parts[1] : normalize(weekCell.textContent);
     const dateText = parts ? parts[2] : normalize(dateCell.textContent);
     if (!/^weeks?\b/i.test(weekText) && !/^due\b/i.test(dateText)) continue;
@@ -384,6 +404,8 @@ function readRows(source) {
     if (!week) throw new Error(context + 'The week label could not be read.');
     if (!count || dateRemainder) throw new Error(context + 'The due dates could not be read.');
     const finals = /\b(?:final exam|portfolio prep|portfolio review|final self[- ]reflection)\b/i.test(title);
+    const startWeek = Number(week[1]);
+    const endWeek = Number(week[2] || week[1]);
     const projectWithFinalDeadline = /\bfinal project\b/i.test(title) && count === 2;
     const multiweekFinal = finals && count === 1 && weekSpan === 2;
     const sharedFinalsWeek = combined && finals && weekSpan === 1 && count > 1;
@@ -391,7 +413,7 @@ function readRows(source) {
       throw new Error(context + 'The number of dates does not match the week label.');
     }
     if (combined) {
-      rows.push({ title, weekText, dateText, count, finals, projectWithFinalDeadline, multiweekFinal, sharedFinalsWeek, weekLabelCount: week[2] ? 2 : 1,
+      rows.push({ title, weekText, dateText, count, startWeek, endWeek, finals, projectWithFinalDeadline, multiweekFinal, sharedFinalsWeek, weekLabelCount: week[2] ? 2 : 1,
         lateProject: /\bfinal project\b/i.test(title) && count === 1,
         editCombined: (weeks, due) => combinedEdits(weekCell, marker, tokens, weeks, due) });
       continue;
@@ -402,7 +424,8 @@ function readRows(source) {
         matchCount(dateTokens, datePattern) !== count) {
       throw new Error(context + 'The week numbers or dates are split across unsupported markup.');
     }
-    rows.push({ title, weekText, dateText, count, weekTokens, dateTokens, weekLabelCount: week[2] ? 2 : 1, finals, projectWithFinalDeadline, multiweekFinal });
+    rows.push({ title, weekText, dateText, count, startWeek, endWeek, weekTokens, dateTokens,
+      weekLabelCount: week[2] ? 2 : 1, finals, projectWithFinalDeadline, multiweekFinal });
   }
   if (!rows.length) throw new Error('No schedule rows found. Paste the Canvas home-page HTML with its week and due-date entries.');
   return rows;
@@ -428,18 +451,48 @@ function teachingSlots(term, dueWeekday) {
   return slots;
 }
 
-function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides = null, compress = Boolean(weekOverrides)) {
+function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides = null, compress = Boolean(weekOverrides), splitLast = false) {
   const rows = readRows(source);
   const slots = teachingSlots(term, dueWeekday);
   const end = day(term.finals[1]);
   const finalSlot = { week:(monday(end) - monday(day(term.start))) / (7 * dayLength) + 1, date:end };
   const weekChoices = slots.some(slot => slot.week === finalSlot.week)
     ? slots : [...slots, finalSlot];
-  const regularCount = row => row.finals ? 0 : row.count - Number(row.projectWithFinalDeadline);
+  const lastRow = rows.at(-1);
+  const penultimateRow = rows.at(-2);
+  const lastTeachingSlot = slots.findLast(slot => slot.week < finalSlot.week);
+  const canSplitLast = Boolean(weekOverrides && !compress && lastRow.count === 1 && lastTeachingSlot);
+  if (!compress && lastRow.endWeek === finalSlot.week) {
+    if (lastRow.count === 1 && lastRow.startWeek === finalSlot.week) {
+      lastRow.finals = true;
+    } else if (lastRow.count === 2 && lastRow.startWeek < finalSlot.week) {
+      // A copied calendar with a split last module must be valid input on its next rollover.
+      lastRow.finals = false;
+      lastRow.projectWithFinalDeadline = true;
+    }
+    for (const row of rows.slice(0, -1)) {
+      if (row.endWeek < finalSlot.week && /\bportfolio prep\b/i.test(row.title) &&
+          !/\b(?:self[- ]reflection|portfolio review|final exam)\b/i.test(row.title)) {
+        row.finals = false;
+        row.multiweekFinal = false;
+        row.sharedFinalsWeek = false;
+      }
+    }
+  }
+  const sharedLastTeachingSlot = !compress && lastRow.projectWithFinalDeadline &&
+    lastRow.endWeek === finalSlot.week && penultimateRow?.endWeek === lastRow.startWeek
+    ? weekChoices.find(slot => slot.week === lastRow.startWeek) : undefined;
+  const regularCount = row => row.finals || (row === lastRow && sharedLastTeachingSlot)
+    ? 0 : row.count - Number(row.projectWithFinalDeadline);
   const regularRows = rows.filter(row => regularCount(row));
   const lastRegular = regularRows.at(-1);
   const regularWeeks = rows.reduce((total, row) => total + regularCount(row), 0);
-  const finalsOpening = regularWeeks === slots.length + 1 && lastRegular?.lateProject ? lastRegular : null;
+  const finalsOpening = lastRegular &&
+    /\bfinal project\b/i.test(lastRegular.title) && lastRegular.count === 1 &&
+    (regularWeeks === slots.length + 1 && lastRegular.lateProject ||
+      !compress && lastRegular.endWeek === finalSlot.week - 1 && lastRegular === penultimateRow &&
+      (lastRow.finals || sharedLastTeachingSlot))
+    ? lastRegular : null;
   const teachingCount = row => row === finalsOpening ? 0 : regularCount(row);
   const required = regularWeeks - Number(Boolean(finalsOpening));
   if (!slots.length || (required > slots.length && !compress)) {
@@ -485,6 +538,7 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
     });
     if (mapped.some(slot => !slot)) throw new Error('Choose an available week for ' + row.title + '.');
     next += count;
+    if (row === lastRow && sharedLastTeachingSlot) mapped.push(sharedLastTeachingSlot);
     if (row.sharedFinalsWeek) {
       const first = end - (row.count - 1) * dayLength;
       if (first < day(term.finals[0])) throw new Error(row.title + ': there are more deadlines than days in finals.');
@@ -495,7 +549,7 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
     if (row === finalsOpening) {
       const date = day(term.finals[0]);
       mapped.push({ week:(monday(date) - monday(day(term.start))) / (7 * dayLength) + 1, date });
-      notes.add(row.title + ' is proposed for the first day of finals because the teaching weeks are full. Review this date alongside the preceding module.');
+      notes.add(row.title + ' is proposed for the first day of finals. Review this date alongside the surrounding modules.');
     }
     for (let index = count; index < mapped.length; index++) {
       const week = weekOverrides?.get(rowIndex + ':' + index);
@@ -504,8 +558,23 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
       if (!slot) throw new Error('Choose an available week for ' + row.title + '.');
       mapped[index] = week === finalSlot.week ? finalSlot : slot;
     }
+    const splitting = splitLast && canSplitLast && row === lastRow;
+    if (splitting) {
+      const firstDefault = mapped[0].week < finalSlot.week ? mapped[0] : lastTeachingSlot;
+      const chooseSlot = (index, fallback) => {
+        const week = weekOverrides.get(rowIndex + ':' + index);
+        if (week === undefined) return fallback;
+        return week === finalSlot.week ? finalSlot : weekChoices.find(slot => slot.week === week);
+      };
+      const first = chooseSlot(0, firstDefault);
+      const second = chooseSlot(1, finalSlot);
+      if (!first || !second || first.week > second.week) {
+        throw new Error(row.title + ': choose the split weeks in order.');
+      }
+      mapped.splice(0, mapped.length, first, second);
+    }
     const weeks = [...new Set(mapped.map(slot => slot.week))];
-    if (row.multiweekFinal && weeks[0] > 1) weeks.unshift(weeks[0] - 1);
+    if (row.multiweekFinal && !splitting && weeks[0] > 1) weeks.unshift(weeks[0] - 1);
     for (const [index, slot] of mapped.entries()) {
       const replacement = overrides.get(rowIndex + ':' + index);
       if (replacement === undefined) continue;
@@ -565,7 +634,8 @@ function rollover(source, term, dueWeekday, overrides = new Map(), weekOverrides
   });
   const html = edits.sort((a,b) => b.start - a.start).reduce((result, edit) =>
     result.slice(0,edit.start) + edit.replacement + result.slice(edit.start + edit.text.length), source);
-  return { html, review, notes, deadlines, availableWeeks: weekOverrides ? weekChoices : [] };
+  return { html, review, notes, deadlines, availableWeeks: weekOverrides ? weekChoices : [],
+    finalsWeek: !compress ? finalSlot.week : null, canSplitLast, splitLast: splitLast && canSplitLast };
 }
 
 const calendarStorageKey = 'canvas-rollover-term-calendars';
@@ -721,7 +791,10 @@ byId('save-term').addEventListener('click', () => {
   }
 });
 
+let splitLastModule = false;
+
 function refreshSelection() {
+  splitLastModule = false;
   byId('result').hidden = true;
   byId('review-empty').hidden = false;
   byId('review-actions').hidden = true;
@@ -793,7 +866,7 @@ function renderReview(result, term, overrides = new Map(), suggested = result) {
         for (const slot of result.availableWeeks) {
           const option = document.createElement('option');
           option.value = slot.week;
-          option.textContent = 'Week ' + slot.week;
+          option.textContent = 'Week ' + slot.week + (slot.week === result.finalsWeek ? ' (finals)' : '');
           select.append(option);
         }
         select.value = week;
@@ -813,6 +886,15 @@ function renderReview(result, term, overrides = new Map(), suggested = result) {
     });
     cell.append(separate);
     groupDateEditors(cell);
+    if (result.canSplitLast && index === result.review.length - 1) {
+      const split = document.createElement('button');
+      split.type = 'button';
+      split.className = 'secondary separate-dates';
+      split.dataset.finalsSplit = '';
+      split.textContent = result.splitLast ? 'Remove split deadline' : 'Add split deadline';
+      split.addEventListener('click', () => updateReview(undefined, !result.splitLast, index));
+      cell.append(split);
+    }
   }
 }
 
@@ -842,21 +924,28 @@ function dateExceptions(except) {
   return overrides;
 }
 
-function updateReview(changedWeek) {
+function updateReview(changedWeek, nextSplit = splitLastModule, splitRow) {
   const overrides = dateExceptions(changedWeek);
   const weeks = weekSelections();
+  if (splitRow !== undefined) {
+    weeks.delete(splitRow + ':0');
+    weeks.delete(splitRow + ':1');
+    overrides.delete(splitRow + ':1');
+  }
   const compress = byId('season').value === 'Summer';
   const source = byId('source').value;
   const term = selectedTerm();
   const weekday = Number(byId('weekday').value);
   byId('copy-status').textContent = '';
   try {
-    const result = rollover(source, term, weekday, overrides, weeks, compress);
+    const result = rollover(source, term, weekday, overrides, weeks, compress, nextSplit);
     renderOutput(result);
-    if (changedWeek) {
-      const suggested = rollover(source, term, weekday, new Map(), weeks, compress);
+    if (changedWeek || splitRow !== undefined) {
+      const suggested = rollover(source, term, weekday, new Map(), weeks, compress, nextSplit);
+      splitLastModule = result.splitLast;
       renderReview(result, term, overrides, suggested);
-      byId('review').querySelector('[data-week="' + changedWeek + '"]')?.focus();
+      const selector = changedWeek ? '[data-week="' + changedWeek + '"]' : '[data-finals-split]';
+      byId('review').querySelector(selector)?.focus();
     } else {
       for (const cell of byId('review').querySelectorAll('td:last-child')) groupDateEditors(cell);
     }
